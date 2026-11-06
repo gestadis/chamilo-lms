@@ -173,6 +173,8 @@ class UserManager
     public static function checkPassword(string $encoded, string $raw, string $salt, int $userId): bool
     {
         $result = false;
+        // Passwords are stored without invisible characters nor surrounding spaces.
+        $raw = User::normalizeCredential($raw);
 
         if (true === api_get_configuration_value('password_conversion')) {
             $detectedEncryption = self::detectPasswordEncryption($encoded, $salt);
@@ -7119,7 +7121,7 @@ SQL;
      */
     public static function sendUserConfirmationMail(User $user)
     {
-        $uniqueId = api_get_unique_id();
+        $uniqueId = api_generate_secure_token();
         $user->setConfirmationToken($uniqueId);
 
         Database::getManager()->persist($user);
@@ -7748,7 +7750,7 @@ SQL;
             if (!empty($askPassword) && isset($askPassword['ask_new_password']) &&
                 1 === (int) $askPassword['ask_new_password']
             ) {
-                $uniqueId = api_get_unique_id();
+                $uniqueId = api_generate_secure_token();
                 $userObj = api_get_user_entity($userId);
 
                 $userObj->setConfirmationToken($uniqueId);
@@ -7798,7 +7800,7 @@ SQL;
                 }
             }
             if ($forceRotate) {
-                $uniqueId = api_get_unique_id();
+                $uniqueId = api_generate_secure_token();
                 $userObj = api_get_user_entity($userId);
 
                 $userObj->setConfirmationToken($uniqueId);

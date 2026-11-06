@@ -88,7 +88,7 @@ if ($surveyCode != '') {
 }
 
 // First we check if the needed parameters are present
-if ((!isset($_GET['course']) || !isset($_GET['invitationcode'])) && !isset($_GET['user_id'])) {
+if (!isset($_GET['course']) || !isset($_GET['invitationcode'])) {
     api_not_allowed(true, get_lang('SurveyParametersMissingUseCopyPaste'));
 }
 
@@ -109,7 +109,7 @@ if ('auto' === $invitationcode && isset($_GET['scode'])) {
     // Survey_code of the survey
     $surveyCode = $_GET['scode'];
     if ($isAnonymous) {
-        $autoInvitationcode = 'auto-ANONY_'.md5(time())."-$surveyCode";
+        $autoInvitationcode = 'auto-ANONY_'.api_generate_secure_token(16)."-$surveyCode";
     } else {
         $invitations = SurveyManager::getUserInvitationsForSurveyInCourse(
             $userid,
@@ -181,6 +181,22 @@ if (Database::num_rows($result) < 1) {
 }
 
 $survey_invitation = Database::fetch_array($result, 'ASSOC');
+$invitedUser = (string) $survey_invitation['user'];
+$currentUserId = (int) api_get_user_id();
+// Whether the request really comes from the person the invitation was issued to.
+$isInvitedUser = $currentUserId > 0 && (string) $currentUserId === $invitedUser;
+// The "auto" invitation codes are derived from public data (the user id and the survey code),
+// so, unlike the random codes sent by mail, they cannot act as a shared secret. When such a
+// code belongs to a platform user, only that very user is allowed to use it. Codes issued to
+// non-authenticated visitors (user = 0) carry no identity to check against.
+if (0 === strpos((string) $survey_invitation['invitation_code'], 'auto-') &&
+    ctype_digit($invitedUser) &&
+    (int) $invitedUser > 0 &&
+    !$isInvitedUser
+) {
+    api_not_allowed(true, get_lang('WrongInvitationCode'));
+}
+
 $surveyUserFromSession = Session::read('surveyuser');
 // Now we check if the user already filled the survey
 if (!isset($_POST['finish_survey']) &&
@@ -189,7 +205,7 @@ if (!isset($_POST['finish_survey']) &&
         !empty($surveyUserFromSession) &&
         SurveyUtil::isSurveyAnsweredFlagged($survey_invitation['survey_code'], $survey_invitation['c_id'])
     ) ||
-    ($survey_invitation['answered'] == 1 && !isset($_GET['user_id']))
+    ($survey_invitation['answered'] == 1 && !($isInvitedUser && isset($_GET['user_id'])))
 ) {
     api_not_allowed(true, Display::return_message(get_lang('YouAlreadyFilledThisSurvey')));
 }
@@ -277,7 +293,7 @@ if (count($_POST) > 0) {
         $sql = "SELECT * FROM $table_survey_question
                 WHERE
                     c_id = $course_id AND
-                    survey_id = '".intval($survey_invitation['survey_id'])."'";
+                    survey_id = '".(int) $survey_invitation['survey_id']."'";
         $result = Database::query($sql);
 
         while ($row = Database::fetch_array($result, 'ASSOC')) {
@@ -292,11 +308,11 @@ if (count($_POST) > 0) {
                 strpos($key, 'question') !== false && $key !== '_qf__question'
             ) {
                 // Finding the question id by removing 'question'
-                $survey_question_id = str_replace('question', '', $key);
+                $survey_question_id = (int) str_replace('question', '', $key);
                 // If not question ID was defined, we're on the start
                 // screen or something else that doesn't require
                 // saving an answer
-                if (empty($survey_question_id)) {
+                if (empty($survey_question_id) || !isset($types[$survey_question_id])) {
                     continue;
                 }
 
@@ -318,8 +334,8 @@ if (count($_POST) > 0) {
 
                     foreach ($value as $answer_key => &$answer_value) {
                         if ('score' == $types[$survey_question_id]) {
-                            $option_id = $answer_key;
-                            $option_value = $answer_value;
+                            $option_id = (int) $answer_key;
+                            $option_value = (int) $answer_value;
                         } else {
                             $option_id = $answer_value;
                             $option_value = '';
@@ -344,7 +360,7 @@ if (count($_POST) > 0) {
                         $sql = "SELECT * FROM $table_survey_question_option
                                 WHERE
                                     c_id = $course_id AND
-                                    question_option_id='".intval($value)."'";
+                                    question_option_id='".(int) $value."'";
                         $result = Database::query($sql);
                         $row = Database::fetch_array($result, 'ASSOC');
                         $option_value = $row['option_text'];
@@ -388,11 +404,11 @@ if (count($_POST) > 0) {
         if ($survey_data['shuffle'] == '1') {
             $shuffle = ' ORDER BY RAND() ';
         }
+        $types = [];
         $sql = "SELECT * FROM $table_survey_question
                 WHERE
                     c_id = $course_id AND
-                    survey_id = '".intval($survey_invitation['survey_id'])."' AND
-                    survey_group_pri = '0' $shuffle";
+                    survey_id = '".(int) $survey_invitation['survey_id']."' $shuffle";
         $result = Database::query($sql);
         // There is only one question type for conditional surveys
         while ($row = Database::fetch_array($result, 'ASSOC')) {
@@ -404,16 +420,16 @@ if (count($_POST) > 0) {
             // If the post value key contains the string 'question' then it is an answer to a question
             if (false !== strpos($key, 'question')) {
                 // Finding the question id by removing 'question'
-                $survey_question_id = str_replace('question', '', $key);
+                $survey_question_id = (int) str_replace('question', '', $key);
                 // If not question ID was defined, we're on the start
                 // screen or something else that doesn't require
                 // saving an answer
-                if (empty($survey_question_id)) {
+                if (empty($survey_question_id) || !isset($types[$survey_question_id])) {
                     continue;
                 }
                 // We select the correct answer and the puntuacion
                 $sql = "SELECT value FROM $table_survey_question_option
-                        WHERE c_id = $course_id AND question_option_id='".intval($value)."'";
+                        WHERE c_id = $course_id AND question_option_id='".(int) $value."'";
                 $result = Database::query($sql);
                 $row = Database::fetch_array($result, 'ASSOC');
                 $option_value = $row['value'];
